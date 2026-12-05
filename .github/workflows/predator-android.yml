@@ -9,6 +9,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android NDK
         run: |
           sdkmanager "ndk;27.2.12479018"
@@ -24,6 +33,7 @@ jobs:
 
       - name: Verify dependencies
         run: |
+          llvm-readelf -h src/TIAN_PREDATOR_V1_ANDROID
           llvm-readelf -d src/TIAN_PREDATOR_V1_ANDROID
           if llvm-readelf -d src/TIAN_PREDATOR_V1_ANDROID | grep -q 'libc++_shared.so'; then
             exit 1
