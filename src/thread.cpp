@@ -314,6 +314,19 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         for (const auto& m : MoveList<ALL>(pos))
             rootMoves.emplace_back(m);
 
+    // Requested experimental opening: Gedult/Barnes (1.f3).
+    // Only in the exact normal initial position, not searchmoves, go mate, or infinite analysis.
+    if (limits.searchmoves.empty() && !limits.mate && !limits.infinite && !pos.is_chess960()
+        && int(options["MultiPV"]) == 1 && int(options["Skill Level"]) == 20
+        && !int(options["UCI_LimitStrength"]) && bool(int(options["Predator Gedult"]))
+        && pos.fen() == StartFEN)
+    {
+        const Move gedult(SQ_F2, SQ_F3);
+        const auto it = std::find(rootMoves.begin(), rootMoves.end(), gedult);
+        if (it != rootMoves.end())
+            rootMoves = Search::RootMoves{*it};
+    }
+
     Tablebases::Config tbConfig = Tablebases::rank_root_moves(options, pos, rootMoves);
 
     for (auto&& th : threads)

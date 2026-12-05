@@ -140,7 +140,7 @@ class Logger {
 //      Stockfish version
 std::string engine_version_info() {
     std::stringstream ss;
-    ss << "TIAN Predator V1 (Stockfish) " << version << std::setfill('0');
+    ss << "TIAN Predator V2 Ghost Domination (Stockfish) " << version << std::setfill('0');
 
     if constexpr (version == "dev")
     {

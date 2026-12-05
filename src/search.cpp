@@ -250,14 +250,22 @@ void Search::Worker::start_searching() {
     Skill   skill =
       Skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0);
 
-    if (!limits.depth && !skill.enabled() && int(options["MultiPV"]) > 1)
+    if (!limits.depth && !skill.enabled()
+        && (int(options["MultiPV"]) > 1 || limits.mate || tbConfig.rootInTB))
         bestThread = threads.get_best_thread()->worker.get();
 
-    if (!skill.enabled() && int(options["MultiPV"]) == 1 && bestThread->rootDepth >= 5)
-    {
-        Predator::select(bestThread->rootPos, bestThread->rootMoves);
-        uciPvSent = false;
-    }
+    // A helper may have discovered a shorter forced mate than the style search.
+    // Never let the Predator preference hide a verified winning mate.
+    if (!skill.enabled() && int(options["MultiPV"]) == 1)
+        for (auto&& th : threads)
+        {
+            Worker* candidate = th->worker.get();
+            const auto& r = candidate->rootMoves[0];
+            const auto& best = bestThread->rootMoves[0];
+            if (Predator::valid_score(r.score) && is_mate(r.score) && !r.is_inexact()
+                && (!Predator::valid_score(best.score) || best.is_inexact() || r.score > best.score))
+                bestThread = candidate;
+        }
 
     main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
     main_manager()->bestPreviousAverageScore = bestThread->rootMoves[0].averageScore;
@@ -331,8 +339,14 @@ bool Search::Worker::iterative_deepening() {
     if (skill.enabled())
         multiPV = std::max(multiPV, usize(4));
 
-    if (!skill.enabled() && multiPV == 1) multiPV = 4;
+    const bool predatorEnabled = !skill.enabled() && multiPV == 1 && !limits.mate
+                              && !tbConfig.rootInTB;
+    // Helpers retain their own objective single-PV search to keep speed and TT quality.
+    if (predatorEnabled && mainThread)
+        multiPV = Predator::candidates(rootPos);
     multiPV = std::min(multiPV, rootMoves.size());
+    RootMoves predatorSnapshot;
+    Depth predatorDepth = 0;
 
     int  searchAgainCounter = 0;
     int  failHighRecovery   = 0;
@@ -569,6 +583,20 @@ bool Search::Worker::iterative_deepening() {
                 rootMoves[0].inexactLower = true;
         }
 
+        // Never compare candidates from a partly completed search iteration.
+        if (mainThread && predatorEnabled && !threads.stop && pvIdx == multiPV
+            && !forgottenMate)
+        {
+            predatorSnapshot.assign(rootMoves.begin(), rootMoves.begin() + multiPV);
+            predatorDepth = rootDepth;
+        }
+
+        // Finish early for a verified mate in one in normal timed play only.
+        if (mainThread && predatorEnabled && !threads.stop && limits.use_time_management()
+            && !mainThread->ponder && !limits.infinite && rootMoves[0].score == mate_in(1)
+            && !rootMoves[0].is_inexact())
+            threads.stop = true;
+
         // Have we found a "mate in x" after a completed iteration?
         if (limits.mate && !threads.stop && is_mate_or_mated(rootMoves[0].score)
             && VALUE_MATE - std::abs(rootMoves[0].score) <= 2 * limits.mate)
@@ -658,6 +686,29 @@ bool Search::Worker::iterative_deepening() {
             if (is_loss(rootMoves[0].score) && rootMoves[0].score < bestScore)
                 rootMoves[0].inexactLower = true;
             uciPvSent = false;
+        }
+    }
+
+    // Prefer the strongest style candidate from the most recent complete iteration,
+    // but do not replace newly discovered mates, wins, or major objective changes.
+    if (predatorEnabled && predatorDepth >= 3 && !predatorSnapshot.empty()
+        && Predator::valid_score(rootMoves[0].score)
+        && !is_decisive(rootMoves[0].score) && !rootMoves[0].is_inexact()
+        && rootMoves[0].pv[0] == predatorSnapshot[0].pv[0]
+        && std::abs(rootMoves[0].score - predatorSnapshot[0].score) <= 100)
+    {
+        const usize pick = Predator::select(rootPos, predatorSnapshot);
+        if (pick)
+        {
+            auto selected = std::find(rootMoves.begin(), rootMoves.end(),
+                                      predatorSnapshot[pick].pv[0]);
+            if (selected != rootMoves.end())
+            {
+                *selected = predatorSnapshot[pick];
+                std::iter_swap(rootMoves.begin(), selected);
+                rootDepth = predatorDepth;
+                uciPvSent = false;
+            }
         }
     }
 

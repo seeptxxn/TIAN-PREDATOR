@@ -101,6 +101,8 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add(  //
       "MultiPV", Option(1, 1, MAX_MOVES));
+    options.add(
+      "Predator Gedult", Option(true));
 
     options.add("Skill Level", Option(20, 0, 20));
 
